@@ -57,6 +57,24 @@ public enum ClaudeTaskStatus {
 public enum TaskProvider: String, Codable, CaseIterable, Sendable {
     case codex
     case claude
+    case antigravity
+
+    public var displayName: String {
+        switch self {
+        case .codex: return "Codex"
+        case .claude: return "Claude"
+        case .antigravity: return "Antigravity"
+        }
+    }
+    public static let bundleIdentifiers: [TaskProvider: Set<String>] = [
+        .codex: ["com.openai.codex", "com.openai.chatgpt"],
+        .claude: ["com.anthropic.claudefordesktop", "com.anthropic.claude"],
+        .antigravity: ["com.google.antigravity"],
+    ]
+    public static func from(bundleIdentifier: String?) -> TaskProvider? {
+        guard let bundleIdentifier else { return nil }
+        return allCases.first { bundleIdentifiers[$0]?.contains(bundleIdentifier.lowercased()) == true }
+    }
 }
 
 public enum TaskCategory: String, Codable, CaseIterable, Sendable {
@@ -187,6 +205,38 @@ public struct QuotaWindow: Equatable, Sendable {
     public var remainingPercent: Int { 100 - usedPercent }
 }
 
+public struct ModelQuotaBucket: Equatable, Sendable {
+    public let id: String
+    public let kind: QuotaKind
+    public let rawWindow: String?
+    public let durationMinutes: Int?
+    public let remainingPercent: Int
+    public let resetsAt: Date?
+
+    public init(id: String, kind: QuotaKind, rawWindow: String?, durationMinutes: Int?, remainingPercent: Int, resetsAt: Date?) {
+        self.id = id
+        self.kind = kind
+        self.rawWindow = rawWindow.map { String($0.prefix(32)) }
+        self.durationMinutes = durationMinutes
+        self.remainingPercent = min(100, max(0, remainingPercent))
+        self.resetsAt = resetsAt.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+    }
+}
+
+public struct ModelQuotaGroup: Equatable, Sendable {
+    public let name: String
+    public let shortName: String
+    public let modelsSummary: String?
+    public let buckets: [ModelQuotaBucket]
+
+    public init(name: String, shortName: String, modelsSummary: String?, buckets: [ModelQuotaBucket]) {
+        self.name = name
+        self.shortName = shortName
+        self.modelsSummary = modelsSummary
+        self.buckets = buckets
+    }
+}
+
 public struct DashboardSnapshot: Equatable, Sendable {
     public var provider: TaskProvider
     public var tasks: [TaskSnapshot]
@@ -196,8 +246,11 @@ public struct DashboardSnapshot: Equatable, Sendable {
     public var refreshError: String?
     public var taskError: String?
     public var quotaSource: String?
+    public var modelQuotas: [ModelQuotaGroup]
+    public var isLoadingQuotas: Bool
+    public var refreshErrorCategory: String?
 
-    public init(provider: TaskProvider = .codex, tasks: [TaskSnapshot] = [], quotas: [QuotaWindow] = [], quotaError: String? = nil, refreshedAt: Date? = nil, refreshError: String? = nil, quotaSource: String? = nil, taskError: String? = nil) {
+    public init(provider: TaskProvider = .codex, tasks: [TaskSnapshot] = [], quotas: [QuotaWindow] = [], quotaError: String? = nil, refreshedAt: Date? = nil, refreshError: String? = nil, quotaSource: String? = nil, taskError: String? = nil, modelQuotas: [ModelQuotaGroup] = [], isLoadingQuotas: Bool = false, refreshErrorCategory: String? = nil) {
         self.provider = provider
         self.tasks = tasks
         self.quotas = quotas
@@ -206,6 +259,9 @@ public struct DashboardSnapshot: Equatable, Sendable {
         self.refreshError = refreshError
         self.quotaSource = quotaSource
         self.taskError = taskError
+        self.modelQuotas = provider == .antigravity ? modelQuotas : []
+        self.isLoadingQuotas = isLoadingQuotas
+        self.refreshErrorCategory = refreshErrorCategory
     }
 }
 

@@ -20,6 +20,7 @@ enum ThreadNavigator {
         guard !route.requiresAccessibility else { return false }
         switch route.provider {
         case .codex: return open(sessionID: route.identifier)
+        case .antigravity: return false
         case .claude:
             guard !route.identifier.isEmpty, route.identifier.count <= 160 else { return false }
             guard route.category == .code || route.category == .cowork,

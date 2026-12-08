@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activityMonitor: CodexActivityMonitor?
     private let claudeStore = ClaudeStore()
     private let claudeSidebarMonitor = ClaudeSidebarMonitor()
+    private let antigravityStore = AntigravityStore()
     private let touchBarController = TouchBarController()
     private var previewController: PreviewWindowController?
     private var statusItem: NSStatusItem?
@@ -16,14 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var connectionMenuItem: NSMenuItem?
     private var codexSnapshot = DashboardSnapshot(provider: .codex)
     private var claudeSnapshot = DashboardSnapshot(provider: .claude)
+    private var antigravitySnapshot = DashboardSnapshot(provider: .antigravity)
     private var previewOnly = false
     private var pinnedProvider: TaskProvider?
     private var lastSupportedProvider: TaskProvider = .codex
     private var currentProvider: TaskProvider? {
-        let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        if ["com.openai.codex", "com.openai.chatgpt"].contains(id) { return .codex }
-        if ["com.anthropic.claudefordesktop", "com.anthropic.claude"].contains(id) { return .claude }
-        return nil
+        TaskProvider.from(bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -54,6 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         ,"quotaLastUpdated": self.claudeSnapshot.refreshedAt?.ISO8601Format() ?? "none"
                         ,"quotaErrorCategory": self.claudeStore.lastErrorCategory ?? "none"
                         ,"quotaError": self.claudeSnapshot.refreshError ?? "none"
+                        ,"antigravityActive": self.antigravityStore.isActive
+                        ,"antigravityGroupCount": self.antigravitySnapshot.modelQuotas.count
+                        ,"antigravityBucketCount": self.antigravitySnapshot.modelQuotas.reduce(0) { $0 + $1.buckets.count }
+                        ,"antigravityQuotas": self.antigravitySnapshot.modelQuotas.isEmpty ? "none" : AntigravityUsageFormatter.diagnosticSummary(self.antigravitySnapshot.modelQuotas)
+                        ,"antigravityQuotaUpdated": self.antigravitySnapshot.refreshedAt?.ISO8601Format() ?? "none"
+                        ,"antigravityQuotaStale": self.antigravityStore.isStale
+                        ,"antigravityErrorCategory": self.antigravityStore.lastErrorCategory ?? "none"
                     ]
                     DistributedNotificationCenter.default().postNotificationName(Notification.Name("com.whitney.CodexTouchBar.state-response"), object: requestID, userInfo: state, deliverImmediately: true)
                 }
@@ -104,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let diagnosticObserver { DistributedNotificationCenter.default().removeObserver(diagnosticObserver) }
         codexClient?.stop(); activityMonitor?.stop()
         claudeStore.stop()
+        antigravityStore.stop()
         socketServer?.stop()
         if !previewOnly { touchBarController.uninstall() }
     }
@@ -134,18 +141,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.updateVisibleSnapshot()
         }
+        antigravityStore.onChange = { [weak self] snapshot in
+            guard let self else { return }
+            self.antigravitySnapshot = snapshot
+            self.updateVisibleSnapshot()
+        }
         touchBarController.onFrontmostProviderChanged = { [weak self] provider in
             self?.foregroundChanged(provider)
         }
         touchBarController.onTaskRouteSelected = { [weak self] route in
             self?.handleRoute(route)
         }
-        touchBarController.onRefreshRequested = { [weak self] in self?.claudeStore.refresh(force: true, allowAuthenticationUI: true) }
+        touchBarController.onRefreshRequested = { [weak self] provider in
+            self?.handleRefreshRequested(for: provider)
+        }
+    }
+
+    private func handleRefreshRequested(for provider: TaskProvider) {
+        switch provider {
+        case .claude:
+            claudeStore.refresh(force: true, allowAuthenticationUI: true)
+        case .antigravity:
+            antigravityStore.refresh(force: true)
+        case .codex:
+            break
+        }
     }
 
     private func foregroundChanged(_ provider: TaskProvider?) {
         if let provider { lastSupportedProvider = provider }
         claudeStore.setActive(!previewOnly && provider == .claude)
+        antigravityStore.setActive(!previewOnly && provider == .antigravity)
         if provider == .claude { claudeStore.publishTasks() }
         updateVisibleSnapshot()
     }
@@ -168,10 +194,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateVisibleSnapshot()
     }
 
+    private func snapshot(for provider: TaskProvider) -> DashboardSnapshot {
+        switch provider {
+        case .codex: return codexSnapshot
+        case .claude: return claudeSnapshot
+        case .antigravity: return antigravitySnapshot
+        }
+    }
+
     private func updateVisibleSnapshot() {
         // Opening our preview must not replace its last provider with Codex.
-        let physical = (currentProvider ?? lastSupportedProvider) == .claude ? claudeSnapshot : codexSnapshot
-        let preview = (pinnedProvider ?? lastSupportedProvider) == .claude ? claudeSnapshot : codexSnapshot
+        let physical = snapshot(for: currentProvider ?? lastSupportedProvider)
+        let preview = snapshot(for: pinnedProvider ?? lastSupportedProvider)
         touchBarController.update(physical)
         previewController?.update(preview)
     }
@@ -205,6 +239,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         connectionMenuItem = connection
         refreshConnectionMenuTitle()
 
+        let refreshAntigravity = NSMenuItem(title: "刷新 Antigravity 用量", action: #selector(refreshAntigravityUsage), keyEquivalent: "")
+        refreshAntigravity.target = self
+        menu.addItem(refreshAntigravity)
+
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出 Glance", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
@@ -219,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func refreshClaudeUsage() { claudeStore.refresh(force: true, allowAuthenticationUI: true) }
     @objc private func connectClaudeUsage() { claudeStore.refresh(force: true, allowAuthenticationUI: true) }
+    @objc private func refreshAntigravityUsage() { antigravityStore.refresh(force: true) }
 
     @objc private func showPreview() {
         showPreviewWindow()
@@ -259,6 +298,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func installDemoTasks() {
+        if pinnedProvider == .antigravity {
+            let scenario = argumentValue(after: "--demo-scenario").flatMap(AntigravityStore.DemoScenario.init(rawValue:)) ?? .standard
+            antigravityStore.injectDemo(scenario)
+            return
+        }
         let now = Date()
         let samples = [
             HookPacket(sessionID: "demo-1", turnID: "turn-1", workspaceName: "CodexTouchBar", eventName: "PreToolUse", toolName: "swift", occurredAt: now.addingTimeInterval(-83)),
@@ -274,8 +318,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onTaskRouteSelected = { [weak self] route in
             self?.handleRoute(route)
         }
-        controller.onRefreshRequested = { [weak self] in self?.claudeStore.refresh(force: true, allowAuthenticationUI: true) }
-        controller.update((pinnedProvider ?? lastSupportedProvider) == .claude ? claudeSnapshot : codexSnapshot)
+        controller.onRefreshRequested = { [weak self] provider in
+            self?.handleRefreshRequested(for: provider)
+        }
+        controller.update(snapshot(for: pinnedProvider ?? lastSupportedProvider))
         previewController = controller
         return controller
     }

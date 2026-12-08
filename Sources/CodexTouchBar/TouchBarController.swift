@@ -12,11 +12,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var workspaceObserver: NSObjectProtocol?
     private var isInstalled = false
     private(set) var lastSupportedProvider: TaskProvider = .codex
-    private let codexBundleIdentifiers: Set<String> = ["com.openai.codex", "com.openai.chatgpt"]
-    private let claudeBundleIdentifiers: Set<String> = ["com.anthropic.claudefordesktop", "com.anthropic.claude"]
     var onFrontmostProviderChanged: ((TaskProvider?) -> Void)?
     var onTaskRouteSelected: ((TaskRoute) -> Void)?
-    var onRefreshRequested: (() -> Void)?
+    var onRefreshRequested: ((TaskProvider) -> Void)?
 
     private(set) var privateAPIAvailable = false
     var visibleTaskCount: Int { dashboardView.visibleTaskCount }
@@ -37,7 +35,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             guard route.supported else { return }
             _ = ThreadNavigator.open(route: route)
         }
-        dashboardView.onRefreshRequested = { [weak self] in self?.onRefreshRequested?() }
+        dashboardView.onRefreshRequested = { [weak self] provider in self?.onRefreshRequested?(provider) }
         touchBar.delegate = self
         touchBar.defaultItemIdentifiers = [dashboardIdentifier]
         touchBar.principalItemIdentifier = dashboardIdentifier
@@ -91,16 +89,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         _ = CTBPresentSystemModalTouchBar(touchBar, trayIdentifier.rawValue)
     }
 
-    private var isCodexFrontmost: Bool {
-        guard let bundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return false }
-        return codexBundleIdentifiers.contains(bundleIdentifier)
-    }
-
     private var frontmostProvider: TaskProvider? {
-        guard let bundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return nil }
-        if codexBundleIdentifiers.contains(bundleIdentifier) { return .codex }
-        if claudeBundleIdentifiers.contains(bundleIdentifier) { return .claude }
-        return nil
+        TaskProvider.from(bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
 
     private func updateForFrontmostApplication() {

@@ -69,6 +69,29 @@ if CommandLine.arguments.contains("--claude-task-check") {
     dispatchMain()
 }
 
+if CommandLine.arguments.contains("--antigravity-usage-check") {
+    let client = AntigravityUsageClient()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 45) {
+        client.cancel()
+        print("timeout")
+        exit(EXIT_FAILURE)
+    }
+    Task.detached {
+        do {
+            let groups = try await client.fetch()
+            print("groups=\(groups.count) \(AntigravityUsageFormatter.diagnosticSummary(groups))")
+            exit(EXIT_SUCCESS)
+        } catch let error as AntigravityUsageClient.ClientError {
+            print(error.category)
+            exit(EXIT_FAILURE)
+        } catch {
+            print("invalid_response")
+            exit(EXIT_FAILURE)
+        }
+    }
+    dispatchMain()
+}
+
 if CommandLine.arguments.contains("--claude-usage-check") {
     let allowPrompt = CommandLine.arguments.contains("--allow-keychain-prompt")
     DispatchQueue.global().asyncAfter(deadline: .now() + 15) {

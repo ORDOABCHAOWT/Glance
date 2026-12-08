@@ -38,4 +38,10 @@ if ! grep -q 'SELECT display_title FROM local_thread_catalog' \
   exit 1
 fi
 
+if grep -En '(UserDefaults|write\(to:|createFile|FileHandle\(forWritingAtPath)' \
+  Sources/CodexTouchBar/Antigravity*.swift Sources/CodexTouchBarCore/Antigravity*.swift; then
+  print -u2 "Antigravity source contains a persistence API"
+  exit 1
+fi
+
 print "CodexTouchBar verification passed"

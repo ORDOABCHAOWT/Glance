@@ -1,6 +1,6 @@
 # Glance
 
-Glance (formerly CodexTouchBar; the repository, bundle identifier and executable keep the old name) is a lightweight native macOS companion that shows Codex or Claude Desktop tasks and remaining quota as colored glass blocks on MacBook Pro Touch Bar models. Version 0.2.8 renames the app to Glance, gives it a new icon and shows the same idle text for Claude as for Codex. Version 0.2.7 fixes a Claude session monitor shutdown deadlock and keeps Claude usage live instead of falling back to stale history.
+Glance (formerly CodexTouchBar; the repository, bundle identifier and executable keep the old name) is a lightweight native macOS companion that shows Codex, Claude Desktop, or Antigravity status and remaining quota as colored glass blocks on MacBook Pro Touch Bar models. Version 0.3.0 adds Antigravity full-width model-quota blocks on the Touch Bar using the official `agy usage --json` CLI. Version 0.2.8 renames the app to Glance, gives it a new icon and shows the same idle text for Claude as for Codex. Version 0.2.7 fixes a Claude session monitor shutdown deadlock and keeps Claude usage live instead of falling back to stale history.
 
 ## Features
 
@@ -11,7 +11,7 @@ Glance (formerly CodexTouchBar; the repository, bundle identifier and executable
 - A Monterey-style glass treatment: flat translucent color, a fine luminous border, and rounded corners—without gradients.
 - Actual previous, play/pause, and next-track controls grouped together on the left, without Accessibility or Input Monitoring permission.
 - Native AppKit button hit-testing and press feedback for every interactive control; the first physical touch sends the action and status blocks fill the available Touch Bar region proportionally.
-- The private modal bar follows the foreground Codex or Claude Desktop app and is dismissed for other apps, restoring the system Touch Bar.
+- The private modal bar follows the foreground Codex, Claude Desktop, or Antigravity app and is dismissed for other apps, restoring the system Touch Bar.
 - A built-in on-screen preview that uses the exact same views as the physical Touch Bar.
 - No prompt or transcript collection. No third-party runtime dependencies.
 
@@ -50,6 +50,22 @@ dist/Glance.app/Contents/MacOS/CodexTouchBar --preview-only --provider claude --
 ```
 
 Preview-only does not install a Touch Bar, start the Codex socket/client, or poll network usage automatically. Explicitly clicking a quota block or the connection menu still requests usage. A provider pin affects only the preview.
+
+## Antigravity setup and behavior
+
+When Antigravity (`com.google.antigravity`) is frontmost, Glance omits the task list and uses the full Touch Bar space to the right of the playback controls to display remaining quotas across all model groups.
+
+1. Install the official Antigravity CLI (`agy`, default location `~/.local/bin/agy`, also discovered under `/opt/homebrew/bin/agy` and `/usr/local/bin/agy`). `agy` shares your desktop Antigravity login automatically via macOS Keychain.
+2. Glance queries quotas strictly through `agy usage --json` in a minimal environment with `stdin`/`stderr` detached and a 30-second timeout. No undocumented local RPCs or credential files are touched, and model or group names are kept in memory only (never persisted to disk or printed in diagnostic output).
+3. Up to 6 quota buckets are shown as equal-width glass blocks (with extra spacing between model groups); when 4 or fewer buckets are present and a bucket is below 100% with an active reset timer, the block includes a compact reset countdown (`↻`). Accounts with more than 6 buckets automatically collapse to one block per model group (up to 6 blocks). Window colors follow Glance's 5h (teal) / weekly (indigo) scheme, shifting to orange below 25% and red below 10%.
+4. Automatic polling runs every 60 seconds only while Antigravity is frontmost (returning to Antigravity refreshes if at least 30 seconds have elapsed since the last attempt; background polling pauses). Tap any Antigravity block or choose **刷新 Antigravity 用量** from the menu bar for an immediate refresh. Values older than 2 minutes or retained after a refresh error carry `·旧`. Signing in with a personal Gemini API key does not expose plan quotas through `agy usage`.
+
+For safe local preview or diagnostic checks alongside the installed app:
+
+```bash
+dist/Glance.app/Contents/MacOS/CodexTouchBar --antigravity-usage-check
+dist/Glance.app/Contents/MacOS/CodexTouchBar --preview-only --provider antigravity --demo --preview
+```
 
 ## Build and test
 

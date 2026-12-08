@@ -28,6 +28,16 @@ enum GlassAccent {
         case .idle: return .gray
         }
     }
+
+    static func forAntigravity(_ level: AntigravityAccentLevel) -> GlassAccent {
+        switch level {
+        case .fiveHour: return .teal
+        case .weekly: return .indigo
+        case .other: return .blue
+        case .low: return .orange
+        case .critical: return .red
+        }
+    }
 }
 
 enum VisualVariant: Int {
@@ -88,6 +98,12 @@ final class GlassBlockView: NSButton {
 
     private let tintLayer = CALayer()
     private let borderLayer = CAShapeLayer()
+    private var adaptiveCandidates: [String] = []
+    private var adaptiveAccent: GlassAccent = .blue
+    private var adaptiveDot = "● "
+    private var appliedText: String?
+    private var appliedAccent: GlassAccent?
+    private var appliedDot: String?
 
     init() {
         super.init(frame: .zero)
@@ -125,9 +141,37 @@ final class GlassBlockView: NSButton {
 
     @objc private func handleTap() { onTap?() }
 
-    func set(text: String, accent: GlassAccent) {
-        let dot = NSAttributedString(
-            string: "● ",
+    func set(text: String, accent: GlassAccent, dot: String = "● ") {
+        adaptiveCandidates = []
+        apply(text: text, accent: accent, dot: dot)
+    }
+
+    func setAdaptive(candidates: [String], accent: GlassAccent, dot: String = "● ") {
+        adaptiveCandidates = candidates
+        adaptiveAccent = accent
+        adaptiveDot = dot
+        updateAdaptiveTitleIfNeeded()
+    }
+
+    private func updateAdaptiveTitleIfNeeded() {
+        guard let fallback = adaptiveCandidates.last else { return }
+        let chosen: String
+        if bounds.width > 1 {
+            let maxWidth = max(0, bounds.width - 6)
+            chosen = adaptiveCandidates.first { Self.estimatedButtonWidth(text: $0, dot: adaptiveDot) <= maxWidth } ?? fallback
+        } else {
+            chosen = adaptiveCandidates[0]
+        }
+        apply(text: chosen, accent: adaptiveAccent, dot: adaptiveDot)
+    }
+
+    private func apply(text: String, accent: GlassAccent, dot: String) {
+        guard appliedText != text || appliedAccent != accent || appliedDot != dot else { return }
+        appliedText = text
+        appliedAccent = accent
+        appliedDot = dot
+        let dotString = NSAttributedString(
+            string: dot,
             attributes: [
                 .foregroundColor: accent.color.withAlphaComponent(0.98),
                 .font: NSFont.systemFont(ofSize: 10, weight: .bold),
@@ -141,10 +185,16 @@ final class GlassBlockView: NSButton {
             ]
         )
         let title = NSMutableAttributedString()
-        title.append(dot)
+        title.append(dotString)
         title.append(label)
         attributedTitle = title
         tintLayer.backgroundColor = accent.color.withAlphaComponent(VisualVariant.current.tintAlpha).cgColor
+    }
+
+    private static func estimatedButtonWidth(text: String, dot: String) -> CGFloat {
+        let dotWidth = (dot as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .bold)]).width
+        let labelWidth = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: VisualVariant.current.textSize, weight: .semibold)]).width
+        return ceil(dotWidth + labelWidth) + 5
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -163,6 +213,9 @@ final class GlassBlockView: NSButton {
             cornerHeight: VisualVariant.current.cornerRadius - 0.5,
             transform: nil
         )
+        if !adaptiveCandidates.isEmpty {
+            updateAdaptiveTitleIfNeeded()
+        }
     }
 }
 
@@ -215,18 +268,20 @@ final class MediaButtonView: NSButton {
 final class DashboardStripView: NSView {
     var onTaskSelected: ((String) -> Void)?
     var onTaskRouteSelected: ((TaskRoute) -> Void)?
-    var onRefreshRequested: (() -> Void)?
+    var onRefreshRequested: ((TaskProvider) -> Void)?
     private let rootStack = NSStackView()
     private let leftMediaStack = NSStackView()
     private let statusStack = NSStackView()
     private let taskStack = NSStackView()
     private let quotaStack = NSStackView()
+    private let usageStack = NSStackView()
     private var snapshot = DashboardSnapshot()
     private var tickTimer: Timer?
     private var statusLayoutKey: [String]?
     private var taskBlocks: [GlassBlockView] = []
-    var visibleTaskCount: Int { taskBlocks.count }
+    var visibleTaskCount: Int { taskStack.isHidden ? 0 : taskBlocks.count }
     private var quotaBlocks: [QuotaKind: GlassBlockView] = [:]
+    private var usageBlocks: [GlassBlockView] = []
     private var playPauseButton: MediaButtonView?
     private var playbackStateKnown = false
     private var playbackIsPlaying = false
@@ -268,6 +323,7 @@ final class DashboardStripView: NSView {
         statusStack.alignment = .centerY
         statusStack.spacing = 5
         statusStack.distribution = .fill
+        statusStack.detachesHiddenViews = true
         statusStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         taskStack.orientation = .horizontal
@@ -282,6 +338,13 @@ final class DashboardStripView: NSView {
         quotaStack.distribution = .fill
         quotaStack.setContentHuggingPriority(.required, for: .horizontal)
         quotaStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        usageStack.orientation = .horizontal
+        usageStack.alignment = .centerY
+        usageStack.spacing = 5
+        usageStack.distribution = .fillEqually
+        usageStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        usageStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        usageStack.isHidden = true
         let preferredQuotaWidth = quotaStack.widthAnchor.constraint(equalToConstant: 211)
         preferredQuotaWidth.priority = .defaultHigh
         // Use the native 13-inch Touch Bar width as a preferred size. The
@@ -295,6 +358,7 @@ final class DashboardStripView: NSView {
         rootStack.addArrangedSubview(statusStack)
         statusStack.addArrangedSubview(taskStack)
         statusStack.addArrangedSubview(quotaStack)
+        statusStack.addArrangedSubview(usageStack)
         addSubview(rootStack)
 
         let preferredStripWidth = widthAnchor.constraint(equalToConstant: 1000)
@@ -356,6 +420,15 @@ final class DashboardStripView: NSView {
                 action: #selector(nextTrack)
             ))
         }
+
+        if snapshot.provider == .antigravity {
+            rebuildAntigravity()
+            return
+        }
+
+        taskStack.isHidden = false
+        quotaStack.isHidden = false
+        usageStack.isHidden = true
 
         let visibleTasks = Array(snapshot.tasks.prefix(6))
         let needsClaudeAccess = snapshot.provider == .claude && snapshot.taskError?.contains("辅助功能") == true
@@ -434,7 +507,7 @@ final class DashboardStripView: NSView {
         let isStale = isClaude && (snapshot.refreshError != nil || snapshot.quotaSource == "Claude 桌面历史" || age > 120)
         let suffix = isStale && window != nil ? "·旧" : ""
         block.set(text: value + suffix, accent: accent)
-        block.onTap = isClaude ? { [weak self] in self?.onRefreshRequested?() } : nil
+        block.onTap = isClaude ? { [weak self] in self?.onRefreshRequested?(.claude) } : nil
         var details = ["\(isClaude ? "Claude" : "Codex") · \(kind.label)剩余额度"]
         if let source = snapshot.quotaSource { details.append("来源：\(source)") }
         if let sampled = snapshot.refreshedAt { details.append("数据时间：\(sampled.formatted(date: .abbreviated, time: .standard))") }
@@ -444,6 +517,150 @@ final class DashboardStripView: NSView {
         if isClaude { details.append("点按刷新用量") }
         block.toolTip = details.joined(separator: "\n")
         block.setAccessibilityLabel(([value + suffix] + details).joined(separator: " · "))
+    }
+
+    private func rebuildAntigravity() {
+        taskStack.isHidden = true
+        quotaStack.isHidden = true
+        usageStack.isHidden = false
+
+        let now = Date()
+        let age = snapshot.refreshedAt.map { now.timeIntervalSince($0) } ?? .infinity
+        let isStale = !snapshot.modelQuotas.isEmpty && (snapshot.refreshError != nil || age > AntigravityStore.staleInterval)
+        let plan = AntigravityUsageFormatter.layout(for: snapshot.modelQuotas, now: now, stale: isStale)
+
+        let layoutKey: [String]
+        let requiredBlocks: Int
+        if !plan.blocks.isEmpty {
+            let modeKey = plan.mode == .perBucket ? "bucket" : "group"
+            let boundaryKey = plan.blocks.map { $0.isGroupEnd ? "1" : "0" }.joined()
+            layoutKey = ["antigravity", modeKey, "\(plan.blocks.count)", boundaryKey]
+            requiredBlocks = plan.blocks.count
+        } else if snapshot.isLoadingQuotas {
+            layoutKey = ["antigravity", "__loading__"]
+            requiredBlocks = 1
+        } else if snapshot.refreshError != nil {
+            layoutKey = ["antigravity", "__error__"]
+            requiredBlocks = 1
+        } else {
+            layoutKey = ["antigravity", "__idle__"]
+            requiredBlocks = 1
+        }
+
+        if statusLayoutKey != layoutKey {
+            usageStack.arrangedSubviews.forEach { view in
+                usageStack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            usageBlocks = []
+            let interactive = !(!plan.blocks.isEmpty ? false : snapshot.isLoadingQuotas)
+            for index in 0..<requiredBlocks {
+                let block = GlassBlockView()
+                block.onTap = interactive ? { [weak self] in self?.onRefreshRequested?(.antigravity) } : nil
+                usageBlocks.append(block)
+                usageStack.addArrangedSubview(block)
+                if !plan.blocks.isEmpty, plan.mode == .perBucket,
+                   plan.blocks[index].isGroupEnd, index < requiredBlocks - 1 {
+                    usageStack.setCustomSpacing(9, after: block)
+                }
+            }
+            statusLayoutKey = layoutKey
+        }
+
+        if !plan.blocks.isEmpty {
+            let dot = snapshot.isLoadingQuotas ? "◌ " : "● "
+            for (spec, block) in zip(plan.blocks, usageBlocks) {
+                block.setAdaptive(candidates: spec.candidates, accent: .forAntigravity(spec.level), dot: dot)
+                let tip = antigravityTooltip(for: spec, mode: plan.mode, isStale: isStale, now: now)
+                if block.toolTip != tip { block.toolTip = tip }
+                if block.accessibilityLabel() != spec.accessibilityText {
+                    block.setAccessibilityLabel(spec.accessibilityText)
+                }
+            }
+            return
+        }
+
+        guard let block = usageBlocks.first else { return }
+        if snapshot.isLoadingQuotas {
+            block.set(text: "正在读取 Antigravity 用量…", accent: .blue)
+            let tip = "正在通过 Antigravity CLI 读取模型剩余额度…"
+            if block.toolTip != tip { block.toolTip = tip }
+            if block.accessibilityLabel() != "正在读取 Antigravity 用量" {
+                block.setAccessibilityLabel("正在读取 Antigravity 用量")
+            }
+        } else if let error = snapshot.refreshError {
+            let category = snapshot.refreshErrorCategory
+            let text: String
+            let accent: GlassAccent
+            switch category {
+            case "cli_missing":
+                text = "未安装 agy CLI · 点按重试"
+                accent = .orange
+            case "unavailable":
+                text = "Antigravity 用量暂不可用 · 点按重试"
+                accent = .gray
+            case "timeout":
+                text = "读取 Antigravity 用量超时 · 点按重试"
+                accent = .gray
+            default:
+                text = "Antigravity 用量读取失败 · 点按重试"
+                accent = .gray
+            }
+            block.set(text: text, accent: accent)
+            let tip = "\(error)\n点按重试"
+            if block.toolTip != tip { block.toolTip = tip }
+            let label = text.replacingOccurrences(of: " · ", with: "，")
+            if block.accessibilityLabel() != label { block.setAccessibilityLabel(label) }
+        } else {
+            block.set(text: "Antigravity 用量 · 点按读取", accent: .gray)
+            let tip = "Antigravity · 尚未读取用量\n点按立即读取"
+            if block.toolTip != tip { block.toolTip = tip }
+            let label = "Antigravity 用量，尚未读取，点按读取"
+            if block.accessibilityLabel() != label { block.setAccessibilityLabel(label) }
+        }
+    }
+
+    private func antigravityTooltip(for spec: AntigravityBlock, mode: AntigravityBlockMode, isStale: Bool, now: Date) -> String {
+        guard spec.groupIndex < snapshot.modelQuotas.count else { return "Antigravity 剩余额度\n点按刷新用量" }
+        let group = snapshot.modelQuotas[spec.groupIndex]
+        var lines: [String] = []
+        if mode == .perBucket, let bucketIndex = spec.bucketIndex, bucketIndex < group.buckets.count {
+            let bucket = group.buckets[bucketIndex]
+            lines.append("Antigravity · \(group.name) · \(bucket.kind.label)剩余额度")
+            lines.append(antigravityBucketDetail(bucket, includeWindowLabel: false, now: now))
+        } else {
+            lines.append("Antigravity · \(group.name) 剩余额度")
+            for bucket in group.buckets {
+                lines.append(antigravityBucketDetail(bucket, includeWindowLabel: true, now: now))
+            }
+        }
+        if let summary = group.modelsSummary, !summary.isEmpty {
+            lines.append("包含模型：\(summary)")
+        }
+        if let source = snapshot.quotaSource {
+            lines.append("来源：\(source)")
+        }
+        if let sampled = snapshot.refreshedAt {
+            lines.append("数据时间：\(sampled.formatted(date: .abbreviated, time: .standard))")
+        }
+        if let error = snapshot.refreshError ?? snapshot.quotaError {
+            lines.append(error)
+        }
+        if isStale {
+            lines.append("旧数据，可能已过期")
+        }
+        lines.append("点按刷新用量")
+        return lines.joined(separator: "\n")
+    }
+
+    private func antigravityBucketDetail(_ bucket: ModelQuotaBucket, includeWindowLabel: Bool, now: Date) -> String {
+        let prefix = includeWindowLabel ? "\(bucket.kind.label)：剩余 \(bucket.remainingPercent)%" : "剩余 \(bucket.remainingPercent)%"
+        guard let reset = bucket.resetsAt else { return "\(prefix) · 尚未开始计时" }
+        let formatted = reset.formatted(date: .abbreviated, time: .shortened)
+        if let countdown = AntigravityUsageFormatter.countdown(until: reset, now: now) {
+            return "\(prefix) · 重置：\(formatted)（约 \(countdown) 后）"
+        }
+        return "\(prefix) · 重置：\(formatted)"
     }
 
     @objc private func previousTrack() {
