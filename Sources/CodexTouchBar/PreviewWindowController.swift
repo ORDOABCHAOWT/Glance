@@ -62,7 +62,7 @@ final class PreviewWindowController: NSWindowController {
             if !provenance.isEmpty { lines.append(provenance.joined(separator: " · ")) }
             if let error = snapshot.refreshError ?? snapshot.quotaError { lines.append(error) }
             if !snapshot.modelQuotas.isEmpty, age > AntigravityStore.staleInterval {
-                lines.append("数据已超过 2 分钟未更新")
+                lines.append("数据已超过 3 分钟未更新")
             }
             noteLabel.stringValue = "点按任一额度块刷新；↻ 表示距离重置的时间；标“旧”的数据可能已过期。"
         } else {

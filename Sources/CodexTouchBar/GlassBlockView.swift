@@ -189,6 +189,7 @@ final class GlassBlockView: NSButton {
         title.append(label)
         attributedTitle = title
         tintLayer.backgroundColor = accent.color.withAlphaComponent(VisualVariant.current.tintAlpha).cgColor
+        needsDisplay = true
     }
 
     private static func estimatedButtonWidth(text: String, dot: String) -> CGFloat {

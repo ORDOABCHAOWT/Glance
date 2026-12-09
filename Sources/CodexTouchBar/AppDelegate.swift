@@ -83,7 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             codexClient?.start(); activityMonitor?.start()
         }
 
-        if !previewOnly { touchBarController.install() }
+        if !previewOnly {
+            touchBarController.install()
+            antigravityStore.start()
+        }
         claudeStore.start()
         foregroundChanged(currentProvider)
         store.onChange?(store.snapshot)
@@ -170,9 +173,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func foregroundChanged(_ provider: TaskProvider?) {
         if let provider { lastSupportedProvider = provider }
-        claudeStore.setActive(!previewOnly && provider == .claude)
-        antigravityStore.setActive(!previewOnly && provider == .antigravity)
-        if provider == .claude { claudeStore.publishTasks() }
+        let ownAppFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
+        let effectiveProvider = provider ?? (ownAppFrontmost ? lastSupportedProvider : nil)
+        claudeStore.setActive(!previewOnly && effectiveProvider == .claude)
+        antigravityStore.setActive(!previewOnly && effectiveProvider == .antigravity)
+        if effectiveProvider == .claude { claudeStore.publishTasks() }
         updateVisibleSnapshot()
     }
 

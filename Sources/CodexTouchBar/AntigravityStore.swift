@@ -1,3 +1,4 @@
+import AppKit
 import CodexTouchBarCore
 import Foundation
 
@@ -9,14 +10,27 @@ final class AntigravityStore {
     private(set) var isActive = false
     private(set) var isLoading = false
     private(set) var lastErrorCategory: String?
-    static let staleInterval: TimeInterval = 120
+    static let staleInterval: TimeInterval = 180
     private let client: AntigravityUsageClient
     private var policy = ClaudeRefreshPolicy()
-    private var timer: Timer?
+    private var timer: DispatchSourceTimer?
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var wakeWorkItem: DispatchWorkItem?
     private var refreshTask: Task<Void, Never>?
     private var generation = UUID()
 
     init(client: AntigravityUsageClient = AntigravityUsageClient()) { self.client = client }
+
+    func start() {
+        guard wakeObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.handleWake() }
+            }
+            wakeObservers.append(observer)
+        }
+    }
 
     var isStale: Bool {
         !snapshot.modelQuotas.isEmpty && (snapshot.refreshError != nil ||
@@ -26,12 +40,33 @@ final class AntigravityStore {
     func setActive(_ active: Bool) {
         guard isActive != active else { return }
         isActive = active
-        timer?.invalidate(); timer = nil
+        timer?.cancel(); timer = nil
+        wakeWorkItem?.cancel(); wakeWorkItem = nil
         guard active else { return }
         refresh(reason: .foreground)
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refresh(reason: .periodic) }
+        // Poll the policy every 10s so a 1ms timer jitter never skips a whole 60s
+        // refresh cycle and pushes data past the stale threshold.
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now() + .seconds(10), repeating: .seconds(10), leeway: .seconds(1))
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.refresh(reason: .periodic) }
         }
+        source.resume()
+        timer = source
+    }
+
+    private func handleWake() {
+        guard isActive else { return }
+        wakeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                self.refresh(force: true)
+            }
+        }
+        wakeWorkItem = item
+        // Give Wi-Fi a short moment to reconnect after wake before querying.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
     }
 
     func refresh(force: Bool = false, reason: ClaudeRefreshPolicy.Reason = .foreground) {
@@ -73,7 +108,12 @@ final class AntigravityStore {
     }
 
     func stop() {
-        timer?.invalidate(); timer = nil
+        timer?.cancel(); timer = nil
+        wakeWorkItem?.cancel(); wakeWorkItem = nil
+        for observer in wakeObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        wakeObservers.removeAll()
         isActive = false
         generation = UUID()
         refreshTask?.cancel(); refreshTask = nil
