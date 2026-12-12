@@ -167,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .antigravity:
             antigravityStore.refresh(force: true)
         case .codex:
-            break
+            codexClient?.requestRefresh()
         }
     }
 
@@ -315,6 +315,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HookPacket(sessionID: "demo-3", turnID: "turn-3", workspaceName: "安全检查", eventName: "UserPromptSubmit", toolName: nil, occurredAt: now.addingTimeInterval(-12)),
         ]
         samples.forEach(store.accept)
+        if previewOnly && pinnedProvider == .codex {
+            let scenario = argumentValue(after: "--demo-scenario")
+            if scenario == "busy" {
+                for index in 4...6 {
+                    store.accept(HookPacket(sessionID: "demo-\(index)", turnID: "turn-\(index)", workspaceName: "任务 \(index)", eventName: "UserPromptSubmit", toolName: nil, occurredAt: now))
+                }
+            }
+            if scenario == "empty" { return }
+            store.updateQuotas([
+                QuotaWindow(kind: .fiveHour, usedPercent: 28, durationMinutes: 300, resetsAt: now.addingTimeInterval(8400)),
+                QuotaWindow(kind: .weekly, usedPercent: scenario == "busy" ? 100 : 81, durationMinutes: 10080, resetsAt: now.addingTimeInterval(190800)),
+            ])
+            if scenario == "stale" { store.setQuotaError("演示数据暂时无法更新") }
+        }
     }
 
     private func ensurePreviewController() -> PreviewWindowController {

@@ -19,7 +19,8 @@ public struct AntigravityLayoutPlan: Equatable, Sendable {
 public enum AntigravityUsageFormatter {
     public static let maximumBlocks = 6
     public static func mode(for groups: [ModelQuotaGroup]) -> AntigravityBlockMode {
-        groups.reduce(0) { $0 + $1.buckets.count } <= maximumBlocks ? .perBucket : .perGroup
+        if !groups.isEmpty && groups.allSatisfy({ $0.buckets.map(\.kind) == [.fiveHour, .weekly] }) { return .perGroup }
+        return groups.reduce(0) { $0 + $1.buckets.count } <= maximumBlocks ? .perBucket : .perGroup
     }
     public static func shortAbbreviation(for shortName: String, allShortNames: [String]) -> String {
         func base(_ name: String) -> String { String(name.prefix { $0 != "/" && $0 != " " }.prefix(8)) }
@@ -29,6 +30,7 @@ public enum AntigravityUsageFormatter {
     public static func countdown(until: Date, now: Date) -> String? {
         guard until > now else { return nil }
         let minutes = Int(min(Double(Int.max / 60), until.timeIntervalSince(now) / 60))
+        if minutes == 0 { return "<1分" }
         if minutes < 60 { return "\(minutes)分" }
         if minutes < 1440 { return "\(minutes / 60)h\(String(format: "%02d", minutes % 60))" }
         return "\(minutes / 1440)天\(minutes % 1440 / 60)h"
@@ -41,7 +43,7 @@ public enum AntigravityUsageFormatter {
     private static func label(_ kind: QuotaKind) -> String {
         switch kind { case .fiveHour: return "5h"; case .weekly: return "周"; case .other: return "额度" }
     }
-    private static func level(_ buckets: [ModelQuotaBucket]) -> AntigravityAccentLevel {
+    public static func level(_ buckets: [ModelQuotaBucket]) -> AntigravityAccentLevel {
         let minimum = buckets.map(\.remainingPercent).min() ?? 100
         if minimum < 10 { return .critical }
         if minimum < 25 { return .low }

@@ -198,8 +198,110 @@ final class GlassBlockView: NSButton {
         return ceil(dotWidth + labelWidth) + 5
     }
 
+    private struct QuotaPair {
+        let name: String
+        let windows: [QuotaWindow?]
+        let status: String
+        let stale: Bool
+        let compactName: Bool
+    }
+    private var pair: QuotaPair?
+
+    func setPair(_ group: ModelQuotaGroup, stale: Bool, loading: Bool) {
+        let windows = group.buckets.map {
+            QuotaWindow(kind: $0.kind, usedPercent: 100 - $0.remainingPercent,
+                        durationMinutes: $0.durationMinutes, resetsAt: $0.resetsAt)
+        }
+        setPair(QuotaPair(name: group.shortName, windows: windows,
+                          status: stale ? "旧数据" : loading ? "更新中" : "剩余", stale: stale, compactName: false))
+    }
+
+    func setCodexQuotas(_ snapshot: DashboardSnapshot) {
+        let windows = [QuotaKind.fiveHour, .weekly].map { kind in snapshot.quotas.first { $0.kind == kind } }
+        let empty = windows.allSatisfy { $0 == nil }
+        let failed = snapshot.quotaError != nil
+        let stale = !empty && (failed || Date().timeIntervalSince(snapshot.refreshedAt ?? .distantPast) > 120)
+        let status = empty ? (failed ? "重试" : "读取中") : stale ? "旧数据" : "剩余"
+        setPair(QuotaPair(name: "Codex", windows: windows, status: status, stale: stale, compactName: true))
+        var lines = ["Codex · " + status]
+        for (i, window) in windows.enumerated() {
+            let period = i == 0 ? "5小时" : "本周"
+            guard let window else { lines.append(period + " 暂无数据"); continue }
+            var text = period + "剩余 \(window.remainingPercent)%"
+            if let reset = window.resetsAt {
+                text += " · 重置 " + reset.formatted(date: .abbreviated, time: .shortened)
+            }
+            lines.append(text)
+        }
+        if let date = snapshot.refreshedAt { lines.append("更新于 " + date.formatted(date: .abbreviated, time: .standard)) }
+        if let error = snapshot.quotaError { lines.append(error) }
+        lines.append("点按刷新额度")
+        toolTip = lines.joined(separator: "\n")
+        setAccessibilityLabel(lines.joined(separator: "，"))
+    }
+
+    private func setPair(_ value: QuotaPair) {
+        pair = value
+        adaptiveCandidates = []
+        title = ""
+        tintLayer.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        borderLayer.strokeColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        needsDisplay = true
+    }
+
+    private func drawPair(_ pair: QuotaPair) {
+        let width = bounds.width
+        let nameWidth = pair.compactName ? 51 : min(108, max(min(width * 0.35, 72), width * 0.27))
+        let cellWidth = (width - nameWidth) / 2
+        let white = NSColor.white
+        let muted = white.withAlphaComponent(0.76)
+        func label(_ string: String, x: CGFloat, w: CGFloat, y: CGFloat, size: CGFloat,
+                   color: NSColor, weight: NSFont.Weight = .medium) {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            style.alignment = .center
+            let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            (string as NSString).draw(in: NSRect(x: x, y: y, width: w, height: 18),
+                                      withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+        }
+        let name = nameWidth < 62 && pair.name == "Claude/GPT" ? "C/GPT" : pair.name
+        label(name, x: 2, w: nameWidth - 4, y: 1, size: nameWidth < 73 ? 10 : 11.5, color: white, weight: .bold)
+        label(pair.status, x: 0, w: nameWidth, y: 16, size: 9.5,
+              color: pair.stale ? .systemOrange : muted)
+        for (index, window) in pair.windows.enumerated() {
+            let value = window?.remainingPercent ?? 0
+            let accent: NSColor = (value < 10 ? GlassAccent.red : value < 25 ? .orange : index == 0 ? .teal : .indigo).color
+            let x = nameWidth + CGFloat(index) * cellWidth
+            let narrow = cellWidth < 74
+            let period = index == 0 ? (narrow ? "5h" : "5小时") : (narrow ? "周" : "本周")
+            let number = window == nil ? "—" : value == 0 && !narrow ? "已用完" : "\(value)%"
+            let timer = window?.resetsAt.flatMap { AntigravityUsageFormatter.countdown(until: $0, now: Date()) }
+            let showTime = cellWidth >= 137 && value < 100 && timer != nil
+            let core = showTime ? cellWidth - 52 : cellWidth
+            let divider = core * (narrow ? 0.36 : 0.44)
+            label(period, x: x, w: divider, y: 5, size: cellWidth < 56 ? 9 : narrow ? 10 : 11, color: muted)
+            label(number, x: x + divider, w: core - divider, y: 3, size: cellWidth < 56 ? 9 : narrow ? 11 : 13,
+                  color: window == nil ? muted : value < 10 ? .systemRed : value < 25 ? .systemOrange : white, weight: .bold)
+            if showTime, let timer {
+                label("↻" + timer, x: x + core, w: 52, y: 5, size: 10, color: muted)
+            }
+            var track = NSRect(x: x + 6, y: 23, width: max(0, cellWidth - 12), height: 3)
+            white.withAlphaComponent(0.17).setFill()
+            NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+            track.size.width *= CGFloat(value) / 100
+            if value > 0 {
+                accent.setFill()
+                NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+            }
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+        if let pair {
+            drawPair(pair)
+        } else {
+            super.draw(dirtyRect)
+        }
         // Give the custom glass button the same clear press feedback as native buttons.
         tintLayer.opacity = isHighlighted ? 0.58 : 1
     }
@@ -275,6 +377,8 @@ final class DashboardStripView: NSView {
     private let statusStack = NSStackView()
     private let taskStack = NSStackView()
     private let quotaStack = NSStackView()
+    private lazy var preferredQuotaWidth = quotaStack.widthAnchor.constraint(equalToConstant: 211)
+    private var codexBlock: GlassBlockView?
     private let usageStack = NSStackView()
     private var snapshot = DashboardSnapshot()
     private var tickTimer: Timer?
@@ -346,7 +450,6 @@ final class DashboardStripView: NSView {
         usageStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         usageStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         usageStack.isHidden = true
-        let preferredQuotaWidth = quotaStack.widthAnchor.constraint(equalToConstant: 211)
         preferredQuotaWidth.priority = .defaultHigh
         // Use the native 13-inch Touch Bar width as a preferred size. The
         // constraint is intentionally high-but-breakable: on a narrower bar
@@ -466,8 +569,18 @@ final class DashboardStripView: NSView {
                     taskStack.addArrangedSubview(block)
                 }
             }
-            quotaBlocks[.fiveHour] = addQuotaBlock(kind: .fiveHour, accent: .teal)
-            quotaBlocks[.weekly] = addQuotaBlock(kind: .weekly, accent: .indigo)
+            codexBlock = nil
+            if snapshot.provider == .codex {
+                let block = GlassBlockView()
+                block.onTap = { [weak self] in self?.onRefreshRequested?(.codex) }
+                quotaStack.addArrangedSubview(block)
+                codexBlock = block
+                preferredQuotaWidth.constant = visibleTasks.count <= 3 ? 338 : 211
+            } else {
+                preferredQuotaWidth.constant = 211
+                quotaBlocks[.fiveHour] = addQuotaBlock(kind: .fiveHour, accent: .teal)
+                quotaBlocks[.weekly] = addQuotaBlock(kind: .weekly, accent: .indigo)
+            }
             statusLayoutKey = layoutKey
         }
 
@@ -482,7 +595,11 @@ final class DashboardStripView: NSView {
             block.setAccessibilityLabel(block.toolTip)
         }
 
-        let quotaByKind = Dictionary(uniqueKeysWithValues: snapshot.quotas.map { ($0.kind, $0) })
+        if let codexBlock {
+            codexBlock.setCodexQuotas(snapshot)
+            return
+        }
+        let quotaByKind = Dictionary(snapshot.quotas.map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
         updateQuotaBlock(quotaBlocks[.fiveHour], kind: .fiveHour, window: quotaByKind[.fiveHour], accent: .teal)
         updateQuotaBlock(quotaBlocks[.weekly], kind: .weekly, window: quotaByKind[.weekly], accent: .indigo)
 
@@ -533,7 +650,8 @@ final class DashboardStripView: NSView {
         let layoutKey: [String]
         let requiredBlocks: Int
         if !plan.blocks.isEmpty {
-            let modeKey = plan.mode == .perBucket ? "bucket" : "group"
+            let paired = snapshot.modelQuotas.allSatisfy { $0.buckets.map(\.kind) == [.fiveHour, .weekly] }
+            let modeKey = paired ? "pair" : plan.mode == .perBucket ? "bucket" : "group"
             let boundaryKey = plan.blocks.map { $0.isGroupEnd ? "1" : "0" }.joined()
             layoutKey = ["antigravity", modeKey, "\(plan.blocks.count)", boundaryKey]
             requiredBlocks = plan.blocks.count
@@ -571,7 +689,11 @@ final class DashboardStripView: NSView {
         if !plan.blocks.isEmpty {
             let dot = snapshot.isLoadingQuotas ? "◌ " : "● "
             for (spec, block) in zip(plan.blocks, usageBlocks) {
-                block.setAdaptive(candidates: spec.candidates, accent: .forAntigravity(spec.level), dot: dot)
+                if layoutKey[1] == "pair" {
+                    block.setPair(snapshot.modelQuotas[spec.groupIndex], stale: isStale, loading: snapshot.isLoadingQuotas)
+                } else {
+                    block.setAdaptive(candidates: spec.candidates, accent: .forAntigravity(spec.level), dot: dot)
+                }
                 let tip = antigravityTooltip(for: spec, mode: plan.mode, isStale: isStale, now: now)
                 if block.toolTip != tip { block.toolTip = tip }
                 if block.accessibilityLabel() != spec.accessibilityText {

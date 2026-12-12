@@ -10,9 +10,9 @@ final class AntigravityStore {
     private(set) var isActive = false
     private(set) var isLoading = false
     private(set) var lastErrorCategory: String?
-    static let staleInterval: TimeInterval = 180
+    static let staleInterval: TimeInterval = 60
     private let client: AntigravityUsageClient
-    private var policy = ClaudeRefreshPolicy()
+    private var policy = ClaudeRefreshPolicy(antigravity: true)
     private var timer: DispatchSourceTimer?
     private var wakeObservers: [NSObjectProtocol] = []
     private var wakeWorkItem: DispatchWorkItem?
@@ -44,10 +44,8 @@ final class AntigravityStore {
         wakeWorkItem?.cancel(); wakeWorkItem = nil
         guard active else { return }
         refresh(reason: .foreground)
-        // Poll the policy every 10s so a 1ms timer jitter never skips a whole 60s
-        // refresh cycle and pushes data past the stale threshold.
         let source = DispatchSource.makeTimerSource(queue: .main)
-        source.schedule(deadline: .now() + .seconds(10), repeating: .seconds(10), leeway: .seconds(1))
+        source.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5), leeway: .seconds(1))
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.refresh(reason: .periodic) }
         }
@@ -126,7 +124,7 @@ final class AntigravityStore {
 
     func injectDemo(_ scenario: DemoScenario = .standard) {
         stop()
-        policy = ClaudeRefreshPolicy()
+        policy = ClaudeRefreshPolicy(antigravity: true)
         let now = Date()
         func group(_ name: String, _ short: String, _ summary: String?, _ percentages: [Int], timed: Bool) -> ModelQuotaGroup {
             ModelQuotaGroup(name: name, shortName: short, modelsSummary: summary, buckets: [
@@ -137,8 +135,8 @@ final class AntigravityStore {
             ])
         }
         var groups = [
-            group("Gemini Models", "Gemini", "Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen", [97, 71], timed: true),
-            group("Claude and GPT models", "Claude/GPT", "Claude Opus 5.5, Claude Sonnet 5.5", [100, 100], timed: false),
+            group("Gemini Models", "Gemini", "Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen", [97, 19], timed: true),
+            group("Claude and GPT models", "Claude/GPT", "Claude Opus 5.5, Claude Sonnet 5.5", [100, 0], timed: true),
         ]
         if scenario != .standard { groups.append(group("Demo Low models", "Demo Low", "Demo Low Model A, Demo Low Model B", [22, 8], timed: true)) }
         if scenario == .eightBuckets { groups.append(group("Demo Extra models", "Demo Extra", "Demo Extra Model", [64, 48], timed: true)) }

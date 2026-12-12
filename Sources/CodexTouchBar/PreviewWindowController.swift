@@ -44,7 +44,7 @@ final class PreviewWindowController: NSWindowController {
             let plan = AntigravityUsageFormatter.layout(for: snapshot.modelQuotas, now: now, stale: isStale)
             if !snapshot.modelQuotas.isEmpty {
                 let bucketCount = snapshot.modelQuotas.reduce(0) { $0 + $1.buckets.count }
-                var summary = "Antigravity · \(snapshot.modelQuotas.count) 个模型组 · \(bucketCount) 项额度"
+                var summary = (snapshot.isLoadingQuotas ? "正在更新" : "剩余额度") + " · \(snapshot.modelQuotas.count) 个模型组 · \(bucketCount) 项额度"
                 if plan.hiddenGroupCount > 0 { summary += " · 另有 \(plan.hiddenGroupCount) 组未显示" }
                 lines.append(summary)
             } else if snapshot.isLoadingQuotas {
@@ -62,9 +62,9 @@ final class PreviewWindowController: NSWindowController {
             if !provenance.isEmpty { lines.append(provenance.joined(separator: " · ")) }
             if let error = snapshot.refreshError ?? snapshot.quotaError { lines.append(error) }
             if !snapshot.modelQuotas.isEmpty, age > AntigravityStore.staleInterval {
-                lines.append("数据已超过 3 分钟未更新")
+                lines.append("数据已超过 1 分钟未更新")
             }
-            noteLabel.stringValue = "点按任一额度块刷新；↻ 表示距离重置的时间；标“旧”的数据可能已过期。"
+            noteLabel.stringValue = "百分比和进度条表示剩余额度。↻ 表示距重置的时间。点按刷新，标“旧”时显示上次结果。"
         } else {
             let taskCount = snapshot.tasks.count
             lines = ["\(provider) · 显示 \(min(6, taskCount))/\(taskCount) 个任务 · \(snapshot.quotas.isEmpty ? "用量不可用" : "剩余额度")"]
@@ -76,7 +76,7 @@ final class PreviewWindowController: NSWindowController {
             if !provenance.isEmpty { lines.append(provenance.joined(separator: " · ")) }
             if let error = snapshot.refreshError ?? snapshot.quotaError { lines.append(error) }
             if let error = snapshot.taskError { lines.append(error) }
-            noteLabel.stringValue = "点按任务切换窗口；Claude 额度可点按刷新。标记“旧”的数据可能已过期。"
+            noteLabel.stringValue = "点按任务切换窗口，点按额度刷新。进度条表示剩余额度，↻ 表示距重置的时间，旧数据可能已过期。"
         }
         statusLabel.stringValue = lines.joined(separator: "\n")
     }
@@ -123,7 +123,7 @@ final class PreviewWindowController: NSWindowController {
         statusLabel.cell?.wraps = true
         statusLabel.cell?.usesSingleLineMode = false
 
-        noteLabel.stringValue = "点按任务切换窗口；Claude 额度可点按刷新。标记“旧”的数据可能已过期。"
+        noteLabel.stringValue = "点按任务切换窗口，点按额度刷新。进度条表示剩余额度，↻ 表示距重置的时间，旧数据可能已过期。"
         noteLabel.translatesAutoresizingMaskIntoConstraints = false
         noteLabel.textColor = NSColor.white.withAlphaComponent(0.44)
         noteLabel.font = .systemFont(ofSize: 10)

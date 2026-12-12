@@ -292,12 +292,27 @@ private func checkProviderBundleMap() throws {
 private func checkAntigravityFormatting() throws {
     let groups = try agFixture()
     let now = ISO8601DateFormatter().date(from: "2026-12-08T14:15:06Z")!
-    let plan = AntigravityUsageFormatter.layout(for: groups, now: now, stale: false)
+    var cadence = ClaudeRefreshPolicy(antigravity: true)
+    try expect(cadence.begin(.foreground, now: now), "AG first fetch")
+    try expect(!cadence.begin(.manual, now: now), "AG no overlap")
+    cadence.finish(success: true, now: now.addingTimeInterval(11))
+    try expect(!cadence.begin(.foreground, now: now.addingTimeInterval(12)), "AG fresh result")
+    try expect(cadence.begin(.periodic, now: now.addingTimeInterval(25)), "AG periodic")
+    cadence.finish(success: false, now: now.addingTimeInterval(27))
+    try expect(!cadence.begin(.periodic, now: now.addingTimeInterval(50)), "AG backoff")
+    try expect(cadence.begin(.foreground, now: now.addingTimeInterval(55)), "AG retry")
+    let paired = AntigravityUsageFormatter.layout(for: groups, now: now, stale: false)
+    try expect(paired.mode == .perGroup && paired.blocks.count == 2 && paired.blocks[0].accessibilityText.contains("本周剩余 71%"), "AG paired")
+    // Mixed windows still use the individual bucket layout.
+    let split = [groups[0]] + groups[1].buckets.map {
+        ModelQuotaGroup(name: groups[1].name, shortName: groups[1].shortName, modelsSummary: nil, buckets: [$0])
+    }
+    let plan = AntigravityUsageFormatter.layout(for: split, now: now, stale: false)
     try expect(plan.mode == .perBucket && plan.blocks.count == 4 && plan.hiddenGroupCount == 0, "AG bucket mode")
     try expect(plan.blocks[0].candidates == ["Gemini 5h 97% ↻4h54", "Gemini 5h 97%", "5h 97%"], "AG B1 B2 B4")
     try expect(plan.blocks[1].candidates.first == "Gemini 周 71% ↻4天21h", "AG weekly countdown")
-    try expect(plan.blocks[2].candidates == ["Claude/GPT 5h 100%", "Claude 5h 100%", "5h 100%"], "AG B2 B3 B4")
-    try expect(plan.blocks.map(\.isGroupEnd) == [false, true, false, true] && plan.blocks.map(\.bucketIndex) == [0, 1, 0, 1], "AG group boundaries")
+    try expect(plan.blocks[2].candidates == ["Claude/GPT 5h 100%", "Claude/G 5h 100%", "5h 100%"], "AG B2 B3 B4")
+    try expect(plan.blocks.map(\.isGroupEnd) == [false, true, true, true] && plan.blocks.map(\.bucketIndex) == [0, 1, 0, 0], "AG group boundaries")
     try expect(plan.blocks[0].accessibilityText == "Gemini Models，5小时剩余 97%，约 4 小时 54 分钟后重置，点按刷新", "AG accessibility")
     try expect(plan.blocks[2].accessibilityText.contains("尚未开始计时"), "AG no reset accessibility")
     let stale = AntigravityUsageFormatter.layout(for: groups, now: now, stale: true)
