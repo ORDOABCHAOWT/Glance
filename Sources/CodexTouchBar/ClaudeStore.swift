@@ -1,3 +1,4 @@
+import AppKit
 import CodexTouchBarCore
 import Foundation
 
@@ -10,6 +11,8 @@ final class ClaudeStore {
     private(set) var snapshot = DashboardSnapshot(provider: .claude)
     private var timer: Timer?
     private var taskTimer: Timer?
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var wakeWorkItem: DispatchWorkItem?
     private var policy = ClaudeRefreshPolicy()
     private var refreshTask: Task<Void, Never>?
     private(set) var isActive = false
@@ -17,6 +20,7 @@ final class ClaudeStore {
     private let oauthClient = ClaudeOAuthUsageClient()
     private let sessionMonitor = ClaudeSessionMonitor()
     private var sessionTasks: [TaskSnapshot] = []
+    private var lastCompletedIDs: Set<String> = []
     private let historyURL: URL
 
     init(fileManager: FileManager = .default) {
@@ -25,10 +29,26 @@ final class ClaudeStore {
     }
 
     func start() {
+        if wakeObservers.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+                let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.handleWake() }
+                }
+                wakeObservers.append(observer)
+            }
+        }
         sessionMonitor.onTasks = { [weak self] tasks in
             Task { @MainActor [weak self] in
-                self?.sessionTasks = tasks
-                self?.publishTasks()
+                guard let self else { return }
+                let completedIDs = Set(tasks.filter { $0.phase == .completed }.map(\.sessionID))
+                let newlyCompleted = !completedIDs.subtracting(self.lastCompletedIDs).isEmpty
+                self.lastCompletedIDs = completedIDs
+                self.sessionTasks = tasks
+                self.publishTasks()
+                if newlyCompleted && self.isActive {
+                    self.refresh(reason: .foreground)
+                }
             }
         }
         sessionMonitor.start()
@@ -41,6 +61,7 @@ final class ClaudeStore {
         timer?.invalidate()
         timer = nil
         taskTimer?.invalidate(); taskTimer = nil
+        wakeWorkItem?.cancel(); wakeWorkItem = nil
         guard active else { return }
         refresh(reason: .foreground)
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -49,8 +70,26 @@ final class ClaudeStore {
         taskTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in Task { @MainActor in self?.publishTasks() } }
     }
 
+    private func handleWake() {
+        guard isActive else { return }
+        wakeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                self.refresh(reason: .foreground)
+            }
+        }
+        wakeWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
+    }
+
     func stop() {
         sessionMonitor.stop()
+        wakeWorkItem?.cancel(); wakeWorkItem = nil
+        for observer in wakeObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        wakeObservers.removeAll()
         timer?.invalidate()
         timer = nil
         taskTimer?.invalidate(); taskTimer = nil

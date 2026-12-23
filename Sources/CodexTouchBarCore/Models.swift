@@ -138,6 +138,86 @@ public struct HookPacket: Codable, Equatable, Sendable {
     }
 }
 
+public enum CodexTaskTitleResolver {
+    public static let defaultFallback = "Codex 任务"
+
+    public static func cleanTitle(_ rawTitle: String) -> String? {
+        let lines = rawTitle
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        var candidates = lines
+        if let requestIndex = lines.firstIndex(where: { $0.lowercased() == "## my request:" }) {
+            candidates = Array(lines.dropFirst(requestIndex + 1))
+        }
+        let ignoredPrefixes = ["# files mentioned", "## codex-", "distinguish instructions", "<image", "!["]
+        guard let selected = candidates.first(where: { line in
+            guard !line.isEmpty else { return false }
+            let lower = line.lowercased()
+            return !ignoredPrefixes.contains(where: { lower.hasPrefix($0) })
+        }) else {
+            return nil
+        }
+        let cleaned = selected
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#*`_- "))
+            .replacingOccurrences(of: "\t", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !isPlaceholder(cleaned) else { return nil }
+        return String(cleaned.prefix(80))
+    }
+
+    public static func meaningfulWorkspace(_ workspace: String?, homeUsername: String? = NSUserName()) -> String? {
+        guard let workspace else { return nil }
+        let trimmed = workspace
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != "/",
+              !trimmed.hasPrefix("."),
+              !isPlaceholder(trimmed) else { return nil }
+        let lower = trimmed.lowercased()
+        if ["codex", "users", "tmp", "private", "var", "applications"].contains(lower) {
+            return nil
+        }
+        if let homeUsername, !homeUsername.isEmpty, lower == homeUsername.lowercased() {
+            return nil
+        }
+        return String(trimmed.prefix(42))
+    }
+
+    public static func isPlaceholder(_ title: String?) -> Bool {
+        guard let title else { return true }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == defaultFallback || trimmed.lowercased() == "codex"
+    }
+
+    public static func resolve(
+        catalogTitle: String? = nil,
+        explicitName: String? = nil,
+        existingTitle: String? = nil,
+        workspaceName: String? = nil,
+        homeUsername: String? = NSUserName()
+    ) -> String {
+        if let catalog = catalogTitle.flatMap(cleanTitle) { return catalog }
+        if let explicit = explicitName.flatMap(cleanTitle) { return explicit }
+        let cleanWorkspace = meaningfulWorkspace(workspaceName, homeUsername: homeUsername)
+        if let existing = existingTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty,
+           !isPlaceholder(existing),
+           existing != cleanWorkspace {
+            return String(existing.prefix(80))
+        }
+        if let cleanWorkspace { return cleanWorkspace }
+        if let existing = existingTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty,
+           !isPlaceholder(existing) {
+            return String(existing.prefix(80))
+        }
+        return defaultFallback
+    }
+}
+
 public struct TaskSnapshot: Equatable, Sendable {
     public var provider: TaskProvider
     public let sessionID: String

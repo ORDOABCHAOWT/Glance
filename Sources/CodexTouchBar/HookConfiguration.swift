@@ -1,20 +1,11 @@
+import CodexTouchBarCore
 import Darwin
 import Foundation
 
 enum HookConfiguration {
-    static let beginMarker = "# >>> CodexTouchBar status connection >>>"
-    static let endMarker = "# <<< CodexTouchBar status connection <<<"
-    static let events = [
-        "SessionStart",
-        "SessionEnd",
-        "UserPromptSubmit",
-        "PreToolUse",
-        "PermissionRequest",
-        "PostToolUse",
-        "PostCompact",
-        "SubagentStop",
-        "Stop",
-    ]
+    static let beginMarker = HookConfigSanitizer.beginMarker
+    static let endMarker = HookConfigSanitizer.endMarker
+    static let events = HookConfigSanitizer.events
 
     static var configURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -46,22 +37,11 @@ enum HookConfiguration {
     }
 
     static func removingOwnedBlock(from text: String) throws -> String {
-        let beginRanges = text.ranges(of: beginMarker)
-        let endRanges = text.ranges(of: endMarker)
-        if beginRanges.isEmpty && endRanges.isEmpty { return text }
-        guard beginRanges.count == 1, endRanges.count == 1 else {
+        do {
+            return try HookConfigSanitizer.removingOwnedBlock(from: text)
+        } catch HookConfigSanitizer.SanitizerError.malformedOwnedBlock {
             throw ConfigurationError.malformedOwnedBlock
         }
-        guard let begin = beginRanges.first, let end = endRanges.first, begin.lowerBound < end.lowerBound else {
-            throw ConfigurationError.malformedOwnedBlock
-        }
-
-        var upper = end.upperBound
-        if upper < text.endIndex, text[upper] == "\n" { upper = text.index(after: upper) }
-        var result = text
-        result.removeSubrange(begin.lowerBound..<upper)
-        while result.hasSuffix("\n\n\n") { result.removeLast() }
-        return result
     }
 
     private static func makeBlock(command: String) throws -> String {
@@ -141,17 +121,5 @@ enum HookConfiguration {
             case .writeFailed: return "无法安全写入 config.toml"
             }
         }
-    }
-}
-
-private extension String {
-    func ranges(of needle: String) -> [Range<String.Index>] {
-        var result: [Range<String.Index>] = []
-        var search = startIndex..<endIndex
-        while let range = range(of: needle, range: search) {
-            result.append(range)
-            search = range.upperBound..<endIndex
-        }
-        return result
     }
 }

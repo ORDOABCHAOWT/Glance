@@ -345,12 +345,120 @@ private func checkAntigravityFormatting() throws {
     try expect(plan.blocks[1].level == .weekly && combined.blocks[0].level == .fiveHour, "AG base accents")
 }
 
+private func checkCodexTitleResolution() throws {
+    // 1. Catalog display_title wins over everything else.
+    try expect(
+        CodexTaskTitleResolver.resolve(
+            catalogTitle: "## My request:\n修复 Glance 数据刷新",
+            explicitName: "旧线程名",
+            existingTitle: "Glance",
+            workspaceName: "Glance",
+            homeUsername: "whitney"
+        ) == "修复 Glance 数据刷新",
+        "catalog display_title must win"
+    )
+    // 2. Explicit thread name wins when catalog title is empty.
+    try expect(
+        CodexTaskTitleResolver.resolve(
+            catalogTitle: "",
+            explicitName: "排查 Codex 额度重连",
+            existingTitle: "Codex 任务",
+            workspaceName: "codex-touch-bar",
+            homeUsername: "whitney"
+        ) == "排查 Codex 额度重连",
+        "explicit thread name must win when catalog title is empty"
+    )
+    // 3. Existing non-placeholder title is never overwritten by placeholder fallback.
+    try expect(
+        CodexTaskTitleResolver.resolve(
+            catalogTitle: "",
+            explicitName: "Codex 任务",
+            existingTitle: "海南民生燃气调研稿润色",
+            workspaceName: "企业报道",
+            homeUsername: "whitney"
+        ) == "海南民生燃气调研稿润色",
+        "existing real title was clobbered by placeholder or workspace"
+    )
+    // 4. Meaningful workspace name is used before falling back to "Codex 任务".
+    try expect(
+        CodexTaskTitleResolver.resolve(
+            catalogTitle: "",
+            explicitName: nil,
+            existingTitle: nil,
+            workspaceName: "企业报道",
+            homeUsername: "whitney"
+        ) == "企业报道",
+        "meaningful workspace fallback failed"
+    )
+    // 5. Generic home/dot/system directory names fall back to "Codex 任务".
+    for generic in ["whitney", ".codex", "Codex", "Codex 任务", "/", ""] {
+        try expect(
+            CodexTaskTitleResolver.resolve(
+                catalogTitle: "",
+                explicitName: "",
+                existingTitle: nil,
+                workspaceName: generic,
+                homeUsername: "whitney"
+            ) == "Codex 任务",
+            "generic workspace \(generic) should fall back to Codex 任务"
+        )
+    }
+}
+
+private func checkHookConfigSanitizer() throws {
+    let sample = """
+    [projects."/Users/whitney/Downloads/Glance"]
+    trust_level = "trusted"
+
+    # >>> CodexTouchBar status connection >>>
+    [[hooks.SessionStart]]
+    [[hooks.SessionStart.hooks]]
+    type = "command"
+    command = "'/Applications/Glance.app/Contents/MacOS/CodexTouchBar' --hook"
+    timeout = 2
+    async = true
+    statusMessage = "Glance 正在同步状态"
+
+    [[hooks.Stop]]
+    [[hooks.Stop.hooks]]
+    type = "command"
+    command = "'/Applications/Glance.app/Contents/MacOS/CodexTouchBar' --hook"
+    timeout = 2
+    async = true
+    statusMessage = "Glance 正在同步状态"
+
+    [mcp_servers.node_repl]
+    command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
+
+    [mcp_servers.chrome-devtools]
+    command = "npx"
+    args = [
+      "-y",
+      "chrome-devtools-mcp@latest"
+    ]
+    # <<< CodexTouchBar status connection <<<
+    """
+    let cleaned = try HookConfigSanitizer.removingOwnedBlock(from: sample)
+    try expect(!cleaned.contains("CodexTouchBar status connection"), "hook markers were not removed")
+    try expect(!cleaned.contains("[[hooks.SessionStart]]") && !cleaned.contains("[[hooks.Stop]]"), "owned hooks were not removed")
+    try expect(cleaned.contains("[mcp_servers.node_repl]"), "foreign node_repl section inside markers was lost")
+    try expect(cleaned.contains("[mcp_servers.chrome-devtools]") && cleaned.contains("\"chrome-devtools-mcp@latest\""), "foreign multiline array section inside markers was lost")
+    try expect(cleaned.contains("[projects.\"/Users/whitney/Downloads/Glance\"]"), "preceding config section was lost")
+
+    do {
+        _ = try HookConfigSanitizer.removingOwnedBlock(from: "# >>> CodexTouchBar status connection >>>\n[[hooks.Stop]]")
+        throw CheckFailure.failed("malformed marker block was accepted")
+    } catch HookConfigSanitizer.SanitizerError.malformedOwnedBlock { }
+}
+
 do {
     try checkAntigravityUsageParsing()
     try checkAntigravityInvalidData()
     try checkProviderBundleMap()
     try checkAntigravityFormatting()
     try checkHookAllowlist()
+    try checkHookConfigSanitizer()
+    try checkCodexTitleResolution()
     try checkRateLimits()
     try checkClaudeUsage()
     try checkClaudeInvalidDataAndTimes()

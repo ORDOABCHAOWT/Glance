@@ -1,6 +1,6 @@
 # Glance
 
-Glance (formerly CodexTouchBar; the repository, bundle identifier and executable keep the old name) is a lightweight native macOS companion that shows Codex, Claude Desktop, or Antigravity status and remaining quota as colored glass blocks on MacBook Pro Touch Bar models. Version 0.3.0 adds Antigravity full-width model-quota blocks on the Touch Bar using the official `agy usage --json` CLI. Version 0.2.8 renames the app to Glance, gives it a new icon and shows the same idle text for Claude as for Codex. Version 0.2.7 fixes a Claude session monitor shutdown deadlock and keeps Claude usage live instead of falling back to stale history.
+Glance (formerly CodexTouchBar; the repository, bundle identifier and executable keep the old name) is a lightweight native macOS companion that shows Codex, Claude Desktop, or Antigravity status and remaining quota as colored glass blocks on MacBook Pro Touch Bar models. Version 0.3.4 restores live Codex task titles from `sqlite/codex.db`, tracks active Desktop turns via `active_chat_turns`, and auto-recovers the Codex App Server connection across timeouts, sleep/wake, and app updates. Version 0.3.0 adds Antigravity full-width model-quota blocks on the Touch Bar using the official `agy usage --json` CLI. Version 0.2.8 renames the app to Glance, gives it a new icon and shows the same idle text for Claude as for Codex. Version 0.2.7 fixes a Claude session monitor shutdown deadlock and keeps Claude usage live instead of falling back to stale history.
 
 ## Features
 

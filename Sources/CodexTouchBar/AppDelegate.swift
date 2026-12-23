@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var previewController: PreviewWindowController?
     private var statusItem: NSStatusItem?
     private var diagnosticObserver: NSObjectProtocol?
+    private var wakeObservers: [NSObjectProtocol] = []
     private var connectionMenuItem: NSMenuItem?
     private var codexSnapshot = DashboardSnapshot(provider: .codex)
     private var claudeSnapshot = DashboardSnapshot(provider: .claude)
@@ -35,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     let state: [String: Any] = [
+                        "codexTasks": self.codexSnapshot.tasks.count,
+                        "codexTitledTasks": self.codexSnapshot.tasks.filter { !CodexTaskTitleResolver.isPlaceholder($0.title) }.count,
                         "codexQuotaUpdated": self.codexSnapshot.refreshedAt?.ISO8601Format() ?? "none",
                         "codexQuotaCount": self.codexSnapshot.quotas.count,
                         "codexQuotaError": self.codexSnapshot.quotaError ?? "none",
@@ -86,6 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !previewOnly {
             touchBarController.install()
             antigravityStore.start()
+            let center = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+                let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.codexClient?.handleWake() }
+                }
+                wakeObservers.append(observer)
+            }
         }
         claudeStore.start()
         foregroundChanged(currentProvider)
@@ -111,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let diagnosticObserver { DistributedNotificationCenter.default().removeObserver(diagnosticObserver) }
+        for observer in wakeObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        wakeObservers.removeAll()
         codexClient?.stop(); activityMonitor?.stop()
         claudeStore.stop()
         antigravityStore.stop()
@@ -123,6 +137,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.codexSnapshot = snapshot
             self.updateVisibleSnapshot()
+        }
+        store.onActivityTransition = { [weak self] turnEnded in
+            self?.codexClient?.notifyActivityChanged(turnEnded: turnEnded)
         }
         codexClient?.onQuotas = { [weak self] windows in self?.store.updateQuotas(windows) }
         codexClient?.onThreadTitles = { [weak self] titles in self?.store.updateThreadTitles(titles) }
@@ -175,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let provider { lastSupportedProvider = provider }
         let ownAppFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
         let effectiveProvider = provider ?? (ownAppFrontmost ? lastSupportedProvider : nil)
+        codexClient?.setActive(!previewOnly && effectiveProvider == .codex)
         claudeStore.setActive(!previewOnly && effectiveProvider == .claude)
         antigravityStore.setActive(!previewOnly && effectiveProvider == .antigravity)
         if effectiveProvider == .claude { claudeStore.publishTasks() }
